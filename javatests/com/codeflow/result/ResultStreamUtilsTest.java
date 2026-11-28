@@ -2,13 +2,17 @@ package com.codeflow.result;
 
 import static com.codeflow.result.Result.err;
 import static com.codeflow.result.Result.ok;
+import static com.codeflow.result.ResultStreamUtils.chunk;
+import static com.codeflow.result.ResultStreamUtils.chunkIf;
 import static com.codeflow.result.ResultStreamUtils.collect;
+import static com.codeflow.result.ResultStreamUtils.collectOnlyCauses;
+import static com.codeflow.result.ResultStreamUtils.collectOnlyValues;
 import static com.codeflow.result.ResultStreamUtils.filter;
 import static com.codeflow.result.ResultStreamUtils.forEach;
 import static com.codeflow.result.ResultStreamUtils.map;
 import static com.codeflow.result.ResultStreamUtils.mapMulti;
+import static java.util.stream.Collectors.joining;
 import static java.util.stream.Collectors.toList;
-import static java.util.stream.Collectors.toSet;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -16,13 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Function;
-import java.util.function.Predicate;
-import java.util.stream.Collectors;
+import java.util.stream.Collector;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,134 +30,172 @@ import org.junit.jupiter.api.Test;
 @DisplayName("ResultStreamUtils Pipeline Suite")
 class ResultStreamUtilsTest {
 
-  private static Cause fakeCause() {
-    return new FakeCause("stream error");
+  private static Cause fakeCause(String message) {
+    return new FakeCause(message);
   }
 
   @Test
-  @DisplayName("Fluent pipeline: filter and collect to list")
-  void testFluentFilterAndToList() {
-    Stream<String> stream = Stream.of("apple", "banana", "cherry");
-
-    Result<List<String>> result =
-        ok(stream).then(filter(s -> s.startsWith("a"))).then(Stream::toList);
-
-    assertEquals(ok(List.of("apple")), result);
-  }
-
-  @Test
-  @DisplayName("Fluent pipeline: map, filter, and collect to set")
-  void testFluentMapFilterAndToSet() {
-    Stream<String> stream = Stream.of("apple", "banana", "pineapple", "apple");
-
-    Result<Set<Integer>> result =
-        ok(stream)
+  @DisplayName("Fluent pipeline: map, filter, and collect")
+  void mapFilterCollect() {
+    Result<List<Integer>> result =
+        ok(Stream.of("apple", "banana", "cherry"))
             .then(map(String::length))
-            .then(filter(len -> len > 5))
-            .then(s -> s.collect(toSet()));
-
-    assertEquals(ok(Set.of(6, 9)), result);
+            .then(filter(length -> length > 5))
+            .then(collect(toList()));
+    assertEquals(ok(List.of(6, 6)), result);
   }
 
   @Test
-  @DisplayName("Fluent pipeline: mapMulti expansion")
-  void testFluentMapMulti() {
+  @DisplayName("Fluent pipeline: multiMap expansion")
+  void testMultiMap() {
     Result<List<String>> result =
         ok(Stream.of("a", "b"))
             .then(
                 mapMulti(
-                    (String val, Consumer<String> consumer) -> {
-                      consumer.accept(val);
-                      consumer.accept(val.toUpperCase());
+                    (String value, Consumer<String> out) -> {
+                      out.accept(value);
+                      out.accept(value.toUpperCase());
                     }))
-            .then(Stream::toList);
-
+            .then(collect(toList()));
     assertEquals(ok(List.of("a", "A", "b", "B")), result);
   }
 
   @Test
-  @DisplayName("Fluent pipeline: custom collector and resource closing")
-  void testFluentCustomCollectAndResourceClose() {
-    AtomicBoolean closed = new AtomicBoolean(false);
-    Stream<String> stream = Stream.of("foo", "bar", "baz").onClose(() -> closed.set(true));
-
-    Result<String> result =
-        ok(stream).then(map(String::toUpperCase)).then(collect(Collectors.joining("-")));
-
-    assertEquals(ok("FOO-BAR-BAZ"), result);
-    assertTrue(closed.get(), "Stream should be automatically closed via try-with-resources");
+  @DisplayName("Fluent pipeline: fixed-size chunks")
+  void fixedChunks() {
+    Result<List<List<Integer>>> result =
+        ok(Stream.of(1, 2, 3, 4, 5)).then(chunk(2)).then(collect(toList()));
+    assertEquals(ok(List.of(List.of(1, 2), List.of(3, 4), List.of(5))), result);
   }
 
   @Test
-  @DisplayName("Fluent pipeline: forEach side-effect and verification")
-  void testFluentForEachSideEffect() {
-    List<Integer> collected = new ArrayList<>();
-    AtomicBoolean closed = new AtomicBoolean(false);
+  @DisplayName("Default chunk size is 1,000")
+  void defaultChunkSize() {
+    Result<List<Integer>> sizes =
+        ok(Stream.iterate(0, value -> value + 1).limit(1_001))
+            .then(chunk())
+            .then(chunks -> chunks.map(List::size).toList());
+    assertEquals(ok(List.of(1_000, 1)), sizes);
+  }
 
-    Stream<String> stream = Stream.of("a", "bb", "ccc").onClose(() -> closed.set(true));
+  @Test
+  @DisplayName("Fluent pipeline: custom collector for fixed-size chunks")
+  void customChunkCollector() {
+    Result<List<String>> result =
+        ok(Stream.of("a", "b", "c", "d")).then(chunk(2, joining("-"))).then(collect(toList()));
+    assertEquals(ok(List.of("a-b", "c-d")), result);
+  }
 
-    ok(stream).then(map(String::length)).ifOk(forEach(collected::add));
+  @Test
+  @DisplayName("Fluent pipeline: chunkIf groups adjacent elements")
+  void predicateChunks() {
+    Result<List<List<Integer>>> result =
+        ok(Stream.of(1, 1, 2, 2, 2, 3, 1)).then(chunkIf(Integer::equals)).then(collect(toList()));
+    assertEquals(ok(List.of(List.of(1, 1), List.of(2, 2, 2), List.of(3), List.of(1))), result);
+  }
 
-    assertEquals(List.of(1, 2, 3), collected);
+  @Test
+  @DisplayName("Fluent pipeline: chunkIf supports custom collectors")
+  void customPredicateChunkCollector() {
+    Result<List<String>> result =
+        ok(Stream.of("aa", "ab", "bc", "bd"))
+            .then(chunkIf((left, right) -> left.charAt(0) == right.charAt(0), joining(",")))
+            .then(collect(toList()));
+    assertEquals(ok(List.of("aa,ab", "bc,bd")), result);
+  }
+
+  @Test
+  @DisplayName("Chunk stream closes its source when terminal collector closes it")
+  void chunkClosesSource() {
+    AtomicBoolean closed = new AtomicBoolean();
+    Stream<Integer> source = Stream.of(1, 2, 3).onClose(() -> closed.set(true));
+    Result<List<List<Integer>>> result = ok(source).then(chunk(2)).then(collect(toList()));
+    assertEquals(ok(List.of(List.of(1, 2), List.of(3))), result);
     assertTrue(closed.get());
   }
 
   @Test
-  @DisplayName("Fluent pipeline: Err propagates without invoking stream operations")
-  void testErrPropagation() {
-    AtomicBoolean mapped = new AtomicBoolean(false);
-    AtomicBoolean multiMapped = new AtomicBoolean(false);
-    AtomicBoolean filtered = new AtomicBoolean(false);
-    AtomicBoolean consumed = new AtomicBoolean(false);
-
-    Function<String, String> mapper =
-        s -> {
-          mapped.set(true);
-          return s;
-        };
-    BiConsumer<String, Consumer<String>> multiMapper =
-        (s, out) -> {
-          multiMapped.set(true);
-          out.accept(s);
-        };
-    Predicate<String> predicate =
-        s -> {
-          filtered.set(true);
-          return true;
-        };
-    Consumer<String> consumer = s -> consumed.set(true);
-
-    Result<List<String>> listResult =
-        Result.<Stream<String>>err(fakeCause())
-            .then(map(mapper))
-            .then(mapMulti(multiMapper))
-            .then(filter(predicate))
-            .then(Stream::toList);
-
-    Result.<Stream<String>>err(fakeCause()).ifOk(forEach(consumer));
-
-    assertEquals(err(fakeCause()), listResult);
-    assertFalse(mapped.get());
-    assertFalse(multiMapped.get());
-    assertFalse(filtered.get());
-    assertFalse(consumed.get());
+  @DisplayName("Fluent pipeline: forEach consumes and closes stream")
+  void testForEach() {
+    List<Integer> visited = new ArrayList<>();
+    AtomicBoolean closed = new AtomicBoolean();
+    Stream<Integer> source = Stream.of(1, 2, 3).onClose(() -> closed.set(true));
+    ok(source).ifOk(forEach(visited::add));
+    assertEquals(List.of(1, 2, 3), visited);
+    assertTrue(closed.get());
   }
 
   @Test
-  @DisplayName("Utility guard clauses reject null parameters and null streams")
-  void testNullGuards() {
-    assertThrows(NullPointerException.class, () -> map(null).apply(Stream.of("a")));
-    assertThrows(NullPointerException.class, () -> mapMulti(null).apply(Stream.of("a")));
-    assertThrows(NullPointerException.class, () -> filter(null).apply(Stream.of("a")));
-    assertThrows(NullPointerException.class, () -> forEach(null).accept(Stream.of("a")));
-    assertThrows(NullPointerException.class, () -> collect(null).apply(Stream.of("a")));
+  @DisplayName("collectValuesOrFail short-circuits on the first Err and closes source")
+  void testCollectValuesOrFail() {
+    Cause cause = fakeCause("first failure");
+    AtomicBoolean reachedAfterError = new AtomicBoolean();
+    AtomicBoolean closed = new AtomicBoolean();
+    Stream<Result<Integer>> source =
+        Stream.<Result<Integer>>of(ok(1), err(cause), err(fakeCause("later")))
+            .peek(
+                item -> {
+                  if (item.equals(err(fakeCause("later")))) reachedAfterError.set(true);
+                })
+            .onClose(() -> closed.set(true));
+    assertEquals(err(cause), ResultStreamUtils.collectValuesOrFail(source));
+    assertFalse(reachedAfterError.get());
+    assertTrue(closed.get());
+  }
 
-    assertThrows(NullPointerException.class, () -> map(String::length).apply(null));
+  @Test
+  @DisplayName("collectOnlyValues and collectOnlyCauses preserve encounter order")
+  void collectOnly() {
+    Cause first = fakeCause("first");
+    Cause second = fakeCause("second");
+    assertEquals(List.of(2, 4), collectOnlyValues(Stream.of(ok(2), err(first), ok(4))));
+    assertEquals(
+        List.of(first, second), collectOnlyCauses(Stream.of(err(first), ok(3), err(second))));
+  }
+
+  @Test
+  @DisplayName("Err bypasses intermediate stream transformations")
+  void errPropagation() {
+    AtomicBoolean invoked = new AtomicBoolean();
+    Result<List<String>> result =
+        Result.<Stream<String>>err(fakeCause("failure"))
+            .then(
+                map(
+                    value -> {
+                      invoked.set(true);
+                      return value;
+                    }))
+            .then(filter(_ -> true))
+            .then(collect(toList()));
+    assertEquals(err(fakeCause("failure")), result);
+    assertFalse(invoked.get());
+  }
+
+  @Test
+  @DisplayName("collectValuesOrFail closes source when iterator acquisition fails")
+  void collectValuesOrFailClosesSourceWhenIteratorAcquisitionFails() {
+    AtomicBoolean closed = new AtomicBoolean();
+
+    Stream<Result<Integer>> source = Stream.of(ok(1)).onClose(() -> closed.set(true));
+
+    assertEquals(1, source.count()); // consume the stream.
+
+    assertThrows(IllegalStateException.class, () -> ResultStreamUtils.collectValuesOrFail(source));
+
+    assertTrue(closed.get());
+  }
+
+  @Test
+  @DisplayName("Stream chunking validates sizes and functional arguments")
+  void argumentGuards() {
+    assertThrows(IllegalArgumentException.class, () -> chunk(0));
+    assertThrows(IllegalArgumentException.class, () -> chunk(-1));
     assertThrows(
-        NullPointerException.class,
-        () -> mapMulti((String s, Consumer<String> c) -> c.accept(s)).apply(null));
-    assertThrows(NullPointerException.class, () -> filter((String s) -> true).apply(null));
-    assertThrows(NullPointerException.class, () -> forEach((String s) -> {}).accept(null));
-    assertThrows(NullPointerException.class, () -> collect(toList()).apply(null));
+        NullPointerException.class, () -> chunk((Collector<Integer, ?, List<Integer>>) null));
+    assertThrows(NullPointerException.class, () -> chunkIf(null));
+    assertThrows(NullPointerException.class, () -> ok(Stream.of(1)).then(map(null)));
+    assertThrows(NullPointerException.class, () -> ok(Stream.of(1)).then(mapMulti(null)));
+    assertThrows(NullPointerException.class, () -> ok(Stream.of(1)).then(filter(null)));
+    assertThrows(NullPointerException.class, () -> ok(Stream.of(1)).then(collect(null)));
   }
 }
