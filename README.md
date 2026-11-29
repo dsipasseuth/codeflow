@@ -1,234 +1,181 @@
-# Result
+# Codeflow
 
-A small, opinionated Java `Result` type for composing operations that can fail using Railway-Oriented Programming (ROP).
+**Railway-Oriented Programming for synchronous Java.**
 
-Inspired by **Rust's `Result`** and **JavaScript Promise chaining**, this library keeps the happy path linear and readable while allowing failures to travel through a pipeline without repetitive branching or `Optional` clutter.
+Codeflow is a lightweight Java library for composing operations that may fail using a fluent `Result<T>` API.
 
-## Core Mental Model
+It is inspired by [Railway-Oriented Programming](https://fsharpforfunandprofit.com/rop/).
 
-- **Opinionated toward success:** Compose operations along the happy path; once an `Err` occurs, subsequent transformations are skipped and the failure propagates automatically.
-- **`.then` for sequence, `.map` for loop:** Parting ways with Vavr and `Either`-style APIs—use `then` / `thenApply` to chain sequential workflow steps, and reserve `map` (via collection and stream helpers) for iterating over elements.
-- **Compile-time and runtime null-safety:** Packages are `@NullMarked` via JSpecify so unannotated types are non-null by default (`Result<@Nullable T>` is disallowed at the type level, and `Optional` wrappers are avoided), backed by `Objects.requireNonNull` checks at runtime across both `Ok` and `Err` paths.
-- **Sealed records and minimal dependencies:** `Result<T>` is a `sealed interface` implemented by `Ok<T>` and `Err<T>` records for exhaustive `switch` pattern matching, with a tiny dependency footprint.
+## Requirements
 
-## Getting Started
+- Java 21+
 
-A `Result<T>` is either:
+## Design
 
-- `Result.Ok<T>` — a successful non-null value (cannot wrap another `Result`), or
-- `Result.Err<T>` — a failure carrying a non-null `Cause`.
+Codeflow is best used at contract boundaries, where one layer communicates with another — for example, Controller ↔ Service, Service ↔ Repository, or Domain Service ↔ Domain Service.
+
+Within a layer, prefer plain Java unless `Result<T>` provides a clear benefit. Not every method needs to return a `Result`.
+
+`Result<T>` makes the possibility of failure visible in method signatures. Failures are represented by a `Cause`, allowing applications to define their own failure types. Document expected failure causes separately: the single generic parameter does not encode an exhaustive list of possible causes.
+
+Codeflow is designed for synchronous programming. It should generally not be used alongside asynchronous or reactive libraries such as Reactor or RxJava, which already provide their own mechanisms for composing operations and handling failures.
+
+Its composition model uses concepts such as short-circuiting, failure propagation and recovery, also found in asynchronous and reactive programming. Familiarity with these patterns may make a later transition to those paradigms easier to understand.
+
+## Getting started
+
+### 1. Represent success and failure
+
+Operations return a `Result<T>`:
 
 ```java
-Result<String> greeting = Result.ok("hello");
+import static com.codeflow.result.Result.ok;
+
+Result<String> greeting = ok("hello");
+
 Result<Integer> length = greeting.then(String::length);
-
-String message =
-        switch (length) {
-            case Result.Ok<Integer>(var value) -> "Length: " + value;
-            case Result.Err<Integer>(var cause) -> "Failed: " + cause;
-        };
 ```
 
-`Cause` is the library's error representation; `ExceptionCause` wraps exception-derived failures, while applications can define custom domain `Cause` implementations:
+### 2. Expose failures at contract boundaries
+
+Consider a repository responsible for retrieving user documents. Its contract returns a `Result`, making potential failures visible to its callers.
 
 ```java
-Result<String> missing = Result.err(new ExceptionCause(new IOException("Not found")));
+import com.codeflow.result.Cause;
+
+public interface UserDocumentRepository {
+
+    /**
+     * @return ok(document) or err(AccessDenied)
+     */
+    Result<UserDocument> findById(String documentId);
+
+    sealed interface RepositoryFailure extends Cause
+        permits AccessDenied {}
+
+    record AccessDenied(String documentId)
+        implements RepositoryFailure {}
+}
 ```
 
-### Lift nullable values with `okOr`
+`AccessDenied` is one documented failure. Other causes can be introduced as the repository's contract evolves.
 
-Use `okOr` at boundaries where a value may be `null` and should become `Err` with either a `Cause` or a lazily supplied `Cause`.
+### 3. Compose operations
+
+A service can build on the repository contract without manually checking every result.
+
+Use `then` to transform a successful value:
 
 ```java
-Result<User> user = Result.okOr(findNullableUser(userId), new MissingUserCause(userId));
+private DocumentView toDocumentView(UserDocument document) {
+    ...
+}
 
-Result<User> lazyUser = Result.okOr(
-    findNullableUser(userId),
-    () -> new MissingUserCause(userId));
+Result<DocumentView> view = repository.findById(documentId)
+    .then(this::toDocumentView);
 ```
 
-## Chaining
-
-### Transform a successful value with `then`
-
-Use `then` to map a success value. If the result is an `Err`, that error propagates unchanged.
+Use `thenApply` when the next operation itself returns a `Result`:
 
 ```java
-Result<User> user = findUser(userId)
-    .then(User::normalize)
-    .then(User::validate);
+private Result<DocumentContent> loadDocumentContent(UserDocument document) {
+    ...
+}
+
+Result<DocumentContent> content = repository.findById(documentId)
+    .thenApply(this::loadDocumentContent);
 ```
 
-### Continue with another `Result` using `thenApply`
+If an operation fails, subsequent transformations are skipped and the failure propagates.
 
-Use `thenApply` when the next step already returns a `Result`. It flattens the returned result rather than nesting it.
+### 4. Handle failures
+
+Failures are values, not just exceptions. This allows applications to inspect them independently of Java's exception hierarchy.
+
+Define application-specific failure types using records:
 
 ```java
-Result<Account> account = findUser(userId)
-    .thenApply(user -> loadAccount(user.id()));
+record UserNotFound(String userId) implements Cause {}
+
+record SettingsNotFound(String userId) implements Cause {}
 ```
 
-### Capture exceptions with `thenTrying`
-
-Ordinary `then` leaves exceptions visible. Use `thenTrying` to capture thrown `Exception`s into an `Err`, using either the default `ExceptionCause` mapping or a custom mapper.
+Java 21 pattern matching can then be used to inspect the failure:
 
 ```java
-Result<Config> config = readConfig(path)
-    .thenTrying(Config::parse);
-
-Result<Config> customConfig = readConfig(path)
-    .thenTrying(Config::parse, exception -> new ExceptionCause(exception));
+switch (cause) {
+    case UserNotFound(var userId) -> ...
+    case SettingsNotFound(var userId) -> ...
+}
 ```
 
-### Start with a potentially-throwing operation using `trying`
+You can also recover from failures. For example, load default settings if loading user settings fails:
 
 ```java
-Result<String> contents = Result.trying(() -> Files.readString(path));
-
-Result<String> customContents = Result.trying(
-    () -> Files.readString(path),
-    exception -> new ExceptionCause(exception));
+Result<Settings> settings = loadUserSettings(userId)
+    .recover(cause -> loadDefaultSettings());
 ```
 
-## Recovering, Swapping Causes, and Inspecting
+This example recovers from any failure returned by `loadUserSettings`.
 
-### Recover with `recover` / `recoverApply` or extract at boundaries with `unwrapOr*`
+### 5. Integrate exception-throwing operations
 
-Use `recover` to map a `Cause` to a fallback value wrapped in `Ok`, `recoverApply` when recovery itself returns a `Result`, or `unwrapOr...` at system boundaries when you need a plain value.
+Not every existing API returns a `Result`. When an operation may throw, use `trying` or `thenTrying` to explicitly capture exceptions.
 
 ```java
-Result<String> recovered = loadValue()
-    .recover(cause -> "fallback");
+import static com.codeflow.result.Result.trying;
 
-Result<String> recoveredResult = loadValue()
-    .recoverApply(cause -> loadFallbackResult(cause));
+Result<User> user = trying(() -> repository.findUser(userId));
 
-String value = loadValue().unwrapOr("default");
-String computedFallback = loadValue().unwrapOrElse(cause -> "fallback for: " + cause);
-String suppliedFallback = loadValue().unwrapOrElse(() -> "default");
-String strictValue = loadValue().unwrapOrElseThrow(MyApplicationException::new);
+Result<Order> order = user.thenTrying(this::createOrder);
 ```
 
-`unwrap()` returns the success value and throws `IllegalStateException` on `Err`. Treat it as a boundary escape hatch rather than standard control flow.
+This makes the conversion from exceptions to failure values explicit.
 
-### Relabel error causes with `swapCause` and `swapCauseIf`
+## Combining results
 
-Use `swapCause` to replace the `Cause` on an `Err` while staying on the error track, or `swapCauseIf` to replace the `Cause` only when it matches a target `Cause` subtype (with either a replacement `Cause` or a `Supplier<? extends Cause>`).
+When an operation depends on multiple independent results, use `Combiner`:
 
 ```java
-Result<Order> relabeled = createOrder(request)
-    .swapCause(cause -> new OrderCreationCause(cause))
-    .swapCauseIf(TimeoutCause.class, new RetryableOrderCause())
-    .swapCauseIf(ValidationCause.class, () -> new InvalidOrderCause());
+import static com.codeflow.result.combiner.Combiner.begin;
+
+Result<OrderSummary> summary = begin(loadUser(userId))
+    .andThenApply(() -> loadCart(userId))
+    .andThen(this::calculateTotal)
+    .then((user, cart, total) ->
+        new OrderSummary(user.id(), cart.size(), total)
+    );
 ```
 
-### Observe without transforming (`peekValue`, `peekCause`, `peekCauseIf`) and terminal inspection (`ifOk`, `ifErr`)
+## Collections and streams
 
-`peekValue` runs a side effect on `Ok` and returns the original `Result` for continued chaining; `peekCause` runs a side effect on `Err` and returns the original `Result`; `peekCauseIf` runs a side effect only when the `Cause` matches a target `Cause` class. `ifOk` and `ifErr` are terminal operations that inspect the outcome without returning a `Result` to chain further.
+Codeflow also provides utilities for working with collections and streams of results.
 
-```java
-Result<Order> order = createOrder(request)
-    .peekValue(saved -> logger.info("Created order {}", saved.id()))
-    .peekCause(cause -> logger.warn("Failed to create order: {}", cause))
-    .peekCauseIf(TimeoutCause.class, timeout -> metrics.increment("order.timeouts"))
-    .then(Order::toDto);
-
-order.ifErr(error -> logger.warn("Order creation failed: {}", error));
-```
-
-## Collections
-
-Collection helpers live in `ResultCollectionUtils` and operate directly on standard Java `List` values without introducing custom collection wrappers.
-
-```java
-import static com.codeflow.result.ResultCollectionUtils.filter;
-import static com.codeflow.result.ResultCollectionUtils.map;
-
-Result<List<String>> names = Result.ok(List.of("Ada", "Grace", "Linus"))
-    .then(filter(name -> name.length() > 3))
-    .then(map(String::toUpperCase));
-```
-
-Available list helpers:
-
-- `map(fn)` — transform each element.
-- `multiMap(fn)` — emit zero or more output elements per input (`mapMulti`).
-- `filter(predicate)` — retain matching elements.
-- `sorted(comparator)` — sort elements.
-- `forEach(consumer)` — perform an action for each element.
-
-## Streams
-
-Stream helpers in `ResultStreamUtils` compose inside a `Result` pipeline. Intermediate operations stay lazy until a terminal operation consumes the stream.
-
-```java
-import static com.codeflow.result.ResultStreamUtils.map;
-
-Result<List<String>> names = Result.ok(Stream.of("Ada", "Grace", "Linus"))
-    .then(map(String::toUpperCase))
-    .then(Stream::toList);
-```
-
-Available stream helpers:
-
-- `map(fn)` — transform stream elements.
-- `mapMulti(fn)` — emit zero or more elements per input.
-- `filter(predicate)` — retain matching elements.
-- `collect(collector)` — terminal operation; collects with a `Collector` and closes the stream.
-- `forEach(consumer)` — terminal operation; consumes elements and closes the stream.
-
-Terminal stream helpers (`collect`, `forEach`) close their input `Stream` via `try-with-resources`. Do not reuse a stream after passing it to one of these terminal helpers.
-
-## Combining Independent Results
-
-The `Combiner` family (`Combiner` through `Combiner6`) lets you accumulate multiple `Result` values progressively without manual branching. Start a chain with `Combiner.begin(...)`, add stages with `andThen`, `andThenApply`, or `andThenTrying`, inspect intermediate values with `peekValues`, and finish with `then`, `thenApply`, or `thenTrying`.
-
-If any step produces an `Err`, dependent stages are skipped and the first failure propagates.
-
-```java
-import com.codeflow.result.combiner.Combiner;
-
-Result<OrderSummary> summary = Combiner.begin(loadUser(userId))
-        .andThenApply(() -> loadCart(userId))
-        .andThen((user, cart) -> subtotal(user, cart))
-        .peekValues((user, _, total) -> logCheckout(user.id(), total))
-        .then((user, cart, total) -> new OrderSummary(user.id(), cart.size(), total));
-```
-
-The family intentionally stops at **six inputs** (`Combiner6`). If a workflow requires more than six independent results, group related values into a domain record or split the workflow into stages rather than chaining arbitrarily wide tuples.
-
-## API at a Glance
-
-| Method | Meaning |
+| Utility | Purpose |
 |---|---|
-| `ok(value)` | Create a successful `Result` |
-| `err(cause)` | Create a failed `Result` |
-| `okOr(value, cause)` | Convert a nullable value into `Ok` or `Err(cause)` |
-| `okOr(value, causeSupplier)` | Convert a nullable value into `Ok` or a lazily supplied `Err` |
-| `trying(supplier)` | Run a potentially-throwing supplier and capture exceptions |
-| `then(fn)` | Transform a successful value in sequence |
-| `thenApply(fn)` | Chain another `Result`-producing operation |
-| `thenTrying(fn)` | Transform a successful value with exception capture |
-| `recover(fn)` | Recover from an error by mapping `Cause` to a fallback value wrapped in `Ok` |
-| `recoverApply(fn)` | Recover from an error by returning another `Result` |
-| `swapCause(fn)` | Replace the error `Cause` on `Err` while staying on the error path |
-| `swapCauseIf(clazz, cause)` | Replace the error `Cause` with `cause` when it matches `clazz` |
-| `swapCauseIf(clazz, causeSupplier)` | Replace the error `Cause` from `causeSupplier` when it matches `clazz` |
-| `peekValue(consumer)` | Observe a success value without changing the `Result` |
-| `peekCause(consumer)` | Observe an error `Cause` without changing the `Result` |
-| `peekCauseIf(clazz, consumer)` | Observe a `Cause` only when it matches `clazz` without changing the `Result` |
-| `ifOk(consumer)` | Terminal inspection of success without transforming |
-| `ifErr(consumer)` | Terminal inspection of failure without transforming |
-| `unwrap()` | Return success value or throw `IllegalStateException` |
-| `unwrapOr(value)` | Return success value or a fixed fallback |
-| `unwrapOrElse(fn)` | Return success value or a computed/lazy fallback |
-| `unwrapOrElseThrow(fn)` | Return success value or throw a mapped exception |
+| `ResultCollectionUtils` | General collection operations |
+| `ResultListUtils` | List transformations and chunking |
+| `ResultSetUtils` | Set transformations |
+| `ResultStreamUtils` | Stream transformations and collectors |
 
-## Boundaries and Philosophy
+For example, transform and filter a list while keeping the operation inside the `Result` pipeline:
 
-- `Result.ok(value)` rejects `null` and nested `Result` instances; `Result.err(cause)` rejects `null`.
-- `then` does not catch exceptions; only `trying` and `thenTrying` convert `Exception`s into `Err` via a `Cause` mapper (defaulting to `ExceptionCause`).
-- `InterruptedException` caught inside `trying` or `thenTrying` restores the thread's interrupt flag and is rethrown as a `RuntimeException`.
-- `recover` and `recoverApply` recover from errors, `swapCause` and `swapCauseIf` relabel causes on the error path, `peekValue` / `peekCause` / `peekCauseIf` tap values or causes mid-chain, and `ifOk` / `ifErr` are terminal inspections.
+```java
+import static com.codeflow.result.ResultListUtils.filter;
+import static com.codeflow.result.ResultListUtils.map;
 
-This library favors practical, readable application code over maximal abstraction. It is not trying to turn Java into a mathematical exercise or force every value into a wrapper—use `Result` where failure is part of the workflow, and keep ordinary Java types everywhere else.
+Result<List<String>> names = loadUsers()
+    .then(map(User::name))
+    .then(filter(name -> !name.isBlank()));
+```
+
+Failed results bypass these transformations and propagate unchanged.
+
+## Further reading
+
+- [Railway-Oriented Programming](https://fsharpforfunandprofit.com/rop/)
+- [Against Railway-Oriented Programming](https://fsharpforfunandprofit.com/posts/against-railway-oriented-programming/)
+
+## License
+
+[Apache License 2.0](LICENSE)
