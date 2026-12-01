@@ -21,9 +21,9 @@ import com.codeflow.result.Result.Ok;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
-public class CombinerUtils {
+class CombinerUtils {
 
-  public static <T1, T2, R> Result<R> combine(
+  static <T1, T2, R> Result<R> combine(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       BiFunction<? super T1, ? super T2, ? extends R> fn) {
@@ -36,7 +36,7 @@ public class CombinerUtils {
     return firstErr(r1, r2);
   }
 
-  public static <T1, T2, R> Result<R> combine(
+  static <T1, T2, R> Result<R> combine(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       ThrowingBiFunction<? super T1, ? super T2, ? extends R> fn,
@@ -60,7 +60,7 @@ public class CombinerUtils {
     return firstErr(r1, r2);
   }
 
-  public static <T1, T2, R> Result<R> combineResult(
+  static <T1, T2, R> Result<R> combineResult(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       BiFunction<? super T1, ? super T2, ? extends Result<? extends R>> fn) {
@@ -73,7 +73,7 @@ public class CombinerUtils {
     return firstErr(r1, r2);
   }
 
-  public static <T1, T2, T3, R> Result<R> combine(
+  static <T1, T2, T3, R> Result<R> combine(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       Result<? extends T3> r3,
@@ -88,7 +88,7 @@ public class CombinerUtils {
     return firstErr(r1, r2, r3);
   }
 
-  public static <T1, T2, T3, R> Result<R> combine(
+  static <T1, T2, T3, R> Result<R> combine(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       Result<? extends T3> r3,
@@ -114,7 +114,7 @@ public class CombinerUtils {
     return firstErr(r1, r2, r3);
   }
 
-  public static <T1, T2, T3, R> Result<R> combineResult(
+  static <T1, T2, T3, R> Result<R> combineResult(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       Result<? extends T3> r3,
@@ -129,7 +129,7 @@ public class CombinerUtils {
     return firstErr(r1, r2, r3);
   }
 
-  public static <T1, T2, T3, T4, R> Result<R> combine(
+  static <T1, T2, T3, T4, R> Result<R> combine(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       Result<? extends T3> r3,
@@ -149,7 +149,7 @@ public class CombinerUtils {
     return firstErr(r1, r2, r3, r4);
   }
 
-  public static <T1, T2, T3, T4, R> Result<R> combine(
+  static <T1, T2, T3, T4, R> Result<R> combine(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       Result<? extends T3> r3,
@@ -180,7 +180,7 @@ public class CombinerUtils {
     return firstErr(r1, r2, r3, r4);
   }
 
-  public static <T1, T2, T3, T4, R> Result<R> combineResult(
+  static <T1, T2, T3, T4, R> Result<R> combineResult(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       Result<? extends T3> r3,
@@ -200,7 +200,7 @@ public class CombinerUtils {
     return firstErr(r1, r2, r3, r4);
   }
 
-  public static <T1, T2, T3, T4, T5, R> Result<R> combine(
+  static <T1, T2, T3, T4, T5, R> Result<R> combine(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       Result<? extends T3> r3,
@@ -223,7 +223,7 @@ public class CombinerUtils {
     return firstErr(r1, r2, r3, r4, r5);
   }
 
-  public static <T1, T2, T3, T4, T5, R> Result<R> combine(
+  static <T1, T2, T3, T4, T5, R> Result<R> combine(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       Result<? extends T3> r3,
@@ -257,7 +257,7 @@ public class CombinerUtils {
     return firstErr(r1, r2, r3, r4, r5);
   }
 
-  public static <T1, T2, T3, T4, T5, R> Result<R> combineResult(
+  static <T1, T2, T3, T4, T5, R> Result<R> combineResult(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       Result<? extends T3> r3,
@@ -287,7 +287,7 @@ public class CombinerUtils {
     return firstErr(r1, r2, r3, r4, r5);
   }
 
-  public static <T1, T2, T3, T4, T5, T6, R> Result<R> combine(
+  static <T1, T2, T3, T4, T5, T6, R> Result<R> combine(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       Result<? extends T3> r3,
@@ -314,7 +314,7 @@ public class CombinerUtils {
     return firstErr(r1, r2, r3, r4, r5, r6);
   }
 
-  public static <T1, T2, T3, T4, T5, T6, R> Result<R> combine(
+  static <T1, T2, T3, T4, T5, T6, R> Result<R> combine(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       Result<? extends T3> r3,
@@ -353,7 +353,7 @@ public class CombinerUtils {
     return firstErr(r1, r2, r3, r4, r5, r6);
   }
 
-  public static <T1, T2, T3, T4, T5, T6, R> Result<R> combineResult(
+  static <T1, T2, T3, T4, T5, T6, R> Result<R> combineResult(
       Result<? extends T1> r1,
       Result<? extends T2> r2,
       Result<? extends T3> r3,
