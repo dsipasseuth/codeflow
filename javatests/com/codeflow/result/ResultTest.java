@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.jspecify.annotations.NullMarked;
 import org.junit.jupiter.api.DisplayName;
@@ -969,7 +970,7 @@ public class ResultTest {
     Result<String> swapped =
         result.swapCauseIf(
             FakeCause.class,
-            () -> {
+            _ -> {
               called.set(true);
               return replacement;
             });
@@ -983,34 +984,34 @@ public class ResultTest {
     Result<String> errResult = err(new FakeCause("other"));
     Result<String> okResult = ok("value");
     AtomicBoolean called = new AtomicBoolean(false);
-    Supplier<? extends Cause> supplier =
-        () -> {
+    Function<? super Cause, ? extends Cause> mapper =
+        _ -> {
           called.set(true);
           return new FakeCause("mapped");
         };
 
-    assertThat(errResult.swapCauseIf(ExceptionCause.class, supplier)).isSameAs(errResult);
-    assertThat(okResult.swapCauseIf(ExceptionCause.class, supplier)).isSameAs(okResult);
+    assertThat(errResult.swapCauseIf(ExceptionCause.class, mapper)).isSameAs(errResult);
+    assertThat(okResult.swapCauseIf(ExceptionCause.class, mapper)).isSameAs(okResult);
     assertThat(called).isFalse();
   }
 
   @Test
   void shouldPropagateExceptionThrownBySupplierWhenMatchingType() {
     Result<String> result = err(new FakeCause("timeout"));
-    RuntimeException boom = new IllegalStateException("supplier failed");
+    RuntimeException boom = new IllegalStateException("mapper failed");
 
     assertThatThrownBy(
             () ->
                 result.swapCauseIf(
                     FakeCause.class,
-                    () -> {
+                    _ -> {
                       throw boom;
                     }))
         .isSameAs(boom);
   }
 
   @Test
-  @DisplayName("trying should reject null supplier and null exceptionMapper")
+  @DisplayName("trying should reject null mapper and null exceptionMapper")
   public void testTryingRejectsNulls() {
     assertThrows(NullPointerException.class, () -> trying(null));
     assertThrows(NullPointerException.class, () -> trying(() -> 1, null));

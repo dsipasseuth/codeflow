@@ -211,13 +211,13 @@ public sealed interface Result<T> permits Result.Ok, Result.Err {
   }
 
   /**
-   * Replaces the error {@link Cause} with a cause supplied by {@code causeSupplier} when this
-   * {@link Result} is an {@link Err} whose cause is an instance of {@code targetCause}. Returns
-   * this {@link Result} unchanged if it is already {@link Ok} or if the cause does not match {@code
+   * Replaces the error {@link Cause} with a cause provided by {@code causeMapper} when this {@link
+   * Result} is an {@link Err} whose cause is an instance of {@code targetCause}. Returns this
+   * {@link Result} unchanged if it is already {@link Ok} or if the cause does not match {@code
    * targetCause}.
    *
    * @param targetCause The {@link Cause} subtype to match against the current error cause.
-   * @param causeSupplier Supplier providing the replacement {@link Cause} when {@code targetCause}
+   * @param causeMapper Supplier providing the replacement {@link Cause} when {@code targetCause}
    *     matches.
    * @return A {@link Result.Err} with the supplied {@link Cause} if matched, or this instance
    *     unchanged.
@@ -225,11 +225,11 @@ public sealed interface Result<T> permits Result.Ok, Result.Err {
    *     {@link Cause} is {@code null}.
    */
   default Result<T> swapCauseIf(
-      Class<? extends Cause> targetCause, Supplier<? extends Cause> causeSupplier) {
+      Class<? extends Cause> targetCause, Function<? super Cause, ? extends Cause> causeMapper) {
     requireNonNull(targetCause);
-    requireNonNull(causeSupplier);
+    requireNonNull(causeMapper);
     if (this instanceof Err<T>(Cause cause) && targetCause.isInstance(cause)) {
-      return err(requireNonNull(causeSupplier.get()));
+      return err(causeMapper.apply(cause));
     }
     return this;
   }
