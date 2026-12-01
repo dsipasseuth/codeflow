@@ -104,6 +104,7 @@ public final class ResultStreamUtils {
     return stream -> chunked(stream, 0, predicate, collector);
   }
 
+  /** Consumes each element of a stream and closes the stream when done. */
   public static <T> Consumer<Stream<T>> forEach(Consumer<? super T> consumer) {
     requireNonNull(consumer);
     return stream -> {
@@ -113,6 +114,7 @@ public final class ResultStreamUtils {
     };
   }
 
+  /** Collects a stream with the given collector and closes the stream when done. */
   public static <T, A, R> Function<Stream<T>, R> collect(Collector<? super T, A, R> collector) {
     requireNonNull(collector);
     return stream -> {

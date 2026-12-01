@@ -54,16 +54,21 @@ public final class ResultListUtils {
     };
   }
 
-  /** Splits a list into lazy, fixed-size sub-list views of at most 1,000 elements. */
+  /**
+   * Creates a function partitioning a list into lazy sub-list views up to {@code
+   * DEFAULT_CHUNK_SIZE} elements.
+   */
   public static <T> Function<List<T>, Stream<List<T>>> chunk() {
     return chunk(DEFAULT_CHUNK_SIZE);
   }
 
+  /**
+   * Creates a function partitioning a list into lazy sub-list views up to {@code size} elements.
+   */
   public static <T> Function<List<T>, Stream<List<T>>> chunk(int size) {
     if (size <= 0) {
       throw new IllegalArgumentException("Chunk size must be positive");
     }
-
     return list -> {
       var listSize = list.size();
       var chunkCount = (int) ((listSize + (long) size - 1) / size);
