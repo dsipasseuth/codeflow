@@ -264,6 +264,17 @@ public sealed interface Result<T> permits Result.Ok, Result.Err {
     return this;
   }
 
+  /**
+   * Performs an action on the error {@link Cause} if this {@link Result} is an {@link Err} whose
+   * cause is an instance of {@code clazz}, then returns this {@link Result} unchanged. Useful for
+   * selective side effects like logging or debugging.
+   *
+   * @param clazz The {@link Cause} type (or subtype) to match against the current error cause.
+   * @param consumer The action to perform on the matched error cause.
+   * @param <C> The type of {@link Cause} to match and consume.
+   * @return This {@link Result} instance unchanged.
+   * @throws NullPointerException If {@code clazz} or {@code consumer} is {@code null}.
+   */
   default <C extends Cause> Result<T> peekCauseIf(Class<C> clazz, Consumer<? super C> consumer) {
     requireNonNull(clazz);
     requireNonNull(consumer);
@@ -499,5 +510,6 @@ public sealed interface Result<T> permits Result.Ok, Result.Err {
     return ok(value);
   }
 
+  /** Default exception handler used in Result for mapping caught exception into a Cause. */
   Function<? super Exception, ? extends Cause> DEFAULT_EXCEPTION_HANDLER = ExceptionCause::new;
 }
